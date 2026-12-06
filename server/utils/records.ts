@@ -24,6 +24,15 @@ export function parseCreatedAt(value: unknown): string | null {
   return new Date(timestamp).toISOString();
 }
 
+// The app's own id for a new record (see POST /records). Optional.
+export function parseClientId(value: unknown): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(value)) {
+    throw badRequest("client_id must be 8 to 64 letters, numbers, - or _");
+  }
+  return value;
+}
+
 export type RecordsFilter = {
   personId?: number;
   painTypeId?: number;
