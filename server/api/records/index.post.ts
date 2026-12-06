@@ -1,7 +1,8 @@
 import { getAuthUser } from "../../auth/requireUser";
 import { query } from "../../db/query";
 import { withTransaction } from "../../db/transaction";
-import { addRecordToProgress, lockProgress } from "../../utils/progress";
+import { addRecordToProgress, lockProgress, readProgress } from "../../utils/progress";
+import { parseClientId, parseCreatedAt } from "../../utils/records";
 
 export default defineEventHandler(async (event) => {
   const user = await getAuthUser(event);
@@ -26,6 +27,7 @@ export default defineEventHandler(async (event) => {
 
   // When the pain happened; defaults to now (a late entry may send a past date)
   const createdAt = parseCreatedAt(body.created_at);
+  const clientId = parseClientId(body.client_id);
 
   // Verify that person_id belongs to the user
   const personCheck = await query(
@@ -58,10 +60,26 @@ export default defineEventHandler(async (event) => {
   const { record, progress } = await withTransaction(async (client) => {
     await lockProgress(client, user.id);
 
+    // A repeat of a record already saved: answer with it and count nothing.
+    // The progress lock above keeps parallel retries one after the other.
+    if (clientId) {
+      const existing = await client.query(
+        `SELECT id, person_id, pain_type_id, pain_level, notes, created_at
+         FROM records WHERE user_id = $1 AND client_id = $2`,
+        [user.id, clientId]
+      );
+      if (existing.rows[0]) {
+        return {
+          record: existing.rows[0],
+          progress: await readProgress(client, user.id),
+        };
+      }
+    }
+
     const result = await client.query(
       `
-      INSERT INTO records (user_id, person_id, pain_type_id, pain_level, notes, created_at)
-      VALUES ($1, $2, $3, $4, $5, COALESCE($6::timestamptz, NOW()))
+      INSERT INTO records (user_id, person_id, pain_type_id, pain_level, notes, created_at, client_id)
+      VALUES ($1, $2, $3, $4, $5, COALESCE($6::timestamptz, NOW()), $7)
       RETURNING id, person_id, pain_type_id, pain_level, notes, created_at
     `,
       [
@@ -71,6 +89,7 @@ export default defineEventHandler(async (event) => {
         body.pain_level,
         body.notes || null,
         createdAt,
+        clientId,
       ]
     );
 
